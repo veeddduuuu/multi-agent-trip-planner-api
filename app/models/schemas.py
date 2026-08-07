@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 def _coerce_str_list(value: Any) -> list[str]:
@@ -43,6 +43,82 @@ def json_fallback(item: dict) -> str:
     return json.dumps(item, ensure_ascii=False)
 
 
+def _unwrap_weather_payload(data: Any) -> Any:
+    """8B models often nest under weather_forecast / weather / forecast."""
+    if not isinstance(data, dict):
+        return data
+    if "summary" in data:
+        # still normalize aliases
+        if "packing_tips" not in data:
+            for alt in ("packing", "tips", "packingTips", "what_to_pack"):
+                if alt in data:
+                    data = {**data, "packing_tips": data[alt]}
+                    break
+        return data
+
+    for key in ("weather_forecast", "weather", "forecast", "report", "data", "outlook"):
+        nested = data.get(key)
+        if isinstance(nested, dict) and (
+            "summary" in nested or "daily" in nested or "condition" in nested
+        ):
+            merged = dict(nested)
+            for k, v in data.items():
+                if k == key:
+                    continue
+                if k not in merged:
+                    merged[k] = v
+                elif k in ("alerts", "packing_tips", "tips", "packing") and not merged.get(k):
+                    merged[k] = v
+            if "packing_tips" not in merged:
+                for alt in ("packing", "tips", "packingTips", "what_to_pack"):
+                    if alt in merged:
+                        merged["packing_tips"] = merged[alt]
+                        break
+            if "summary" not in merged:
+                merged["summary"] = (
+                    merged.get("overview")
+                    or merged.get("description")
+                    or merged.get("condition")
+                    or "Seasonal outlook"
+                )
+            return merged
+
+    # Last resort: invent summary from whatever text-like fields exist
+    if "overview" in data or "description" in data:
+        return {
+            **data,
+            "summary": data.get("overview") or data.get("description") or "Seasonal outlook",
+        }
+    return data
+
+
+def _coerce_weather_day(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        return {
+            "date": "",
+            "condition": str(item),
+            "high_c": 0,
+            "low_c": 0,
+            "precipitation_chance": 0,
+            "notes": "",
+        }
+    return {
+        "date": str(item.get("date") or item.get("day") or ""),
+        "condition": str(
+            item.get("condition") or item.get("weather") or item.get("summary") or "varied"
+        ),
+        "high_c": float(item.get("high_c") or item.get("high") or item.get("max_c") or 0),
+        "low_c": float(item.get("low_c") or item.get("low") or item.get("min_c") or 0),
+        "precipitation_chance": float(
+            item.get("precipitation_chance")
+            or item.get("rain_chance")
+            or item.get("precip")
+            or 0
+        ),
+        "notes": str(item.get("notes") or item.get("note") or ""),
+    }
+
+
 class BudgetInput(BaseModel):
     amount: float = Field(gt=0, description="Total trip budget")
     currency: str = Field(default="USD", min_length=1)
@@ -66,11 +142,11 @@ class TripPlanRequest(BaseModel):
 
 
 class WeatherDay(BaseModel):
-    date: str
-    condition: str
-    high_c: float
-    low_c: float
-    precipitation_chance: float
+    date: str = ""
+    condition: str = "varied"
+    high_c: float = 0
+    low_c: float = 0
+    precipitation_chance: float = 0
     notes: str = ""
 
 
@@ -79,11 +155,74 @@ class WeatherReport(BaseModel):
     daily: list[WeatherDay] = Field(default_factory=list)
     alerts: list[str] = Field(default_factory=list)
     packing_tips: list[str] = Field(default_factory=list)
+    source: str = "llm"
+    resolved_place: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data: Any) -> Any:
+        data = _unwrap_weather_payload(data)
+        if isinstance(data, dict) and "daily" in data and isinstance(data["daily"], list):
+            data = {**data, "daily": [_coerce_weather_day(d) for d in data["daily"]]}
+        return data
 
     @field_validator("alerts", "packing_tips", mode="before")
     @classmethod
     def _str_lists(cls, v: Any) -> list[str]:
         return _coerce_str_list(v)
+
+
+class SafetyHeadline(BaseModel):
+    title: str
+    source: str = ""
+    url: str = ""
+    published_at: str = ""
+
+
+class SafetyReport(BaseModel):
+    summary: str
+    risk_level: Literal["low", "moderate", "high", "unknown"] = "unknown"
+    safe_to_visit: bool = True
+    concerns: list[str] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
+    headlines: list[SafetyHeadline] = Field(default_factory=list)
+    sources_note: str = ""
+
+    @field_validator("concerns", "recommendations", mode="before")
+    @classmethod
+    def _str_lists(cls, v: Any) -> list[str]:
+        return _coerce_str_list(v)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        # LLMs sometimes nest under safety / safety_report
+        for key in ("safety", "safety_report", "report"):
+            nested = data.get(key)
+            if isinstance(nested, dict) and ("summary" in nested or "risk_level" in nested):
+                merged = {**nested}
+                for k, v in data.items():
+                    if k != key and k not in merged:
+                        merged[k] = v
+                data = merged
+                break
+        level = str(data.get("risk_level", "unknown")).lower().strip()
+        aliases = {
+            "ok": "low",
+            "safe": "low",
+            "medium": "moderate",
+            "med": "moderate",
+            "caution": "moderate",
+            "dangerous": "high",
+            "unsafe": "high",
+            "critical": "high",
+        }
+        data = {**data, "risk_level": aliases.get(level, level if level in {"low", "moderate", "high", "unknown"} else "unknown")}
+        if "safe_to_visit" not in data:
+            data["safe_to_visit"] = data["risk_level"] in {"low", "moderate", "unknown"}
+        return data
 
 
 class TravelLeg(BaseModel):
@@ -209,6 +348,7 @@ class TripPlanResponse(BaseModel):
     end_date: str
     summary: str
     weather: WeatherReport
+    safety: SafetyReport
     travel: TravelPlan
     hotels: HotelsPlan
     itinerary: ItineraryPlan
