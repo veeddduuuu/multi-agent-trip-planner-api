@@ -17,8 +17,11 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    # Free tier: 8b has ~500k TPD vs 70b's ~100k TPD — better for multi-agent.
+    groq_model: str = "llama-3.1-8b-instant"
     cors_origin: str = "*"
+    # NewsAPI.org — India safety headlines (optional; safety agent degrades without it)
+    news_api_key: str = ""
 
     @property
     def cors_origins(self) -> list[str]:
