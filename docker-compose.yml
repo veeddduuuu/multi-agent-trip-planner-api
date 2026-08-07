@@ -1,0 +1,19 @@
+services:
+  api:
+    build: .
+    container_name: trip-planner-api
+    ports:
+      # Host 8080 → container 8000 (8000 is often already taken locally)
+      - "${HOST_PORT:-8080}:8000"
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

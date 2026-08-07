@@ -132,17 +132,25 @@ cp .env.example .env
 # set GROQ_API_KEY=...
 ```
 
-### Run
+### Run with Docker
+
+```bash
+docker compose up --build
+```
+
+API on **http://127.0.0.1:8080** (host port override: `HOST_PORT=8000 docker compose up --build`).
+
+### Run locally (venv)
 
 ```bash
 uvicorn app.main:app --reload --port 8000
 ```
 
-| Endpoint | URL |
-|----------|-----|
-| Health | http://127.0.0.1:8000/health |
-| Swagger | http://127.0.0.1:8000/docs |
-| Plan trip | `POST` http://127.0.0.1:8000/api/v1/trips/plan |
+| Endpoint | URL (Docker) | URL (local) |
+|----------|--------------|-------------|
+| Health | http://127.0.0.1:8080/health | http://127.0.0.1:8000/health |
+| Swagger | http://127.0.0.1:8080/docs | http://127.0.0.1:8000/docs |
+| Plan trip | `POST` http://127.0.0.1:8080/api/v1/trips/plan | same path on :8000 |
 
 ### Environment
 
