@@ -12,6 +12,7 @@ from app.models.schemas import (
     Critique,
     HotelsPlan,
     ItineraryPlan,
+    SafetyReport,
     TravelPlan,
     TripPlanRequest,
     WeatherReport,
@@ -36,6 +37,7 @@ class TripMemory:
     )
 
     weather: WeatherReport | None = None
+    safety: SafetyReport | None = None
     travel: TravelPlan | None = None
     hotels: HotelsPlan | None = None
     itinerary: ItineraryPlan | None = None
@@ -53,15 +55,89 @@ class TripMemory:
         if agent not in self.agents_run:
             self.agents_run.append(agent)
 
-    def snapshot(self) -> dict[str, Any]:
-        """Compact view of what exists so far — useful in prompts."""
-        return {
-            "request": self.request.model_dump(),
-            "weather": self.weather.model_dump() if self.weather else None,
-            "travel": self.travel.model_dump() if self.travel else None,
-            "hotels": self.hotels.model_dump() if self.hotels else None,
-            "itinerary": self.itinerary.model_dump() if self.itinerary else None,
-            "budget": self.budget.model_dump() if self.budget else None,
-            "critique": self.critique.model_dump() if self.critique else None,
-            "scratch": self.scratch,
+    def snapshot(self, *, compact: bool = True) -> dict[str, Any]:
+        """View of filled slots for prompts. compact=True keeps token use down."""
+        req = self.request.model_dump()
+        out: dict[str, Any] = {
+            "request": req,
+            "scratch": self.scratch or None,
         }
+        if self.weather:
+            w = self.weather
+            out["weather"] = {
+                "summary": w.summary,
+                "source": w.source,
+                "resolved_place": w.resolved_place,
+                "alerts": w.alerts[:3],
+                "packing_tips": w.packing_tips[:3],
+                "daily": [
+                    {
+                        "date": d.date,
+                        "condition": d.condition,
+                        "high_c": d.high_c,
+                        "low_c": d.low_c,
+                    }
+                    for d in (w.daily[:7] if compact else w.daily)
+                ],
+            }
+        if self.safety:
+            s = self.safety
+            out["safety"] = {
+                "summary": s.summary,
+                "risk_level": s.risk_level,
+                "safe_to_visit": s.safe_to_visit,
+                "concerns": s.concerns[:5],
+                "recommendations": s.recommendations[:5],
+                "headlines": [
+                    {"title": h.title, "source": h.source, "published_at": h.published_at}
+                    for h in s.headlines[:5]
+                ],
+            }
+        if self.travel:
+            t = self.travel
+            out["travel"] = {
+                "summary": t.summary,
+                "to_destination": [
+                    {
+                        "mode": leg.mode,
+                        "from": leg.from_place,
+                        "to": leg.to_place,
+                        "estimated_cost": leg.estimated_cost,
+                    }
+                    for leg in t.to_destination[:4]
+                ],
+                "tips": t.tips[:3],
+            }
+        if self.hotels:
+            out["hotels"] = {
+                "summary": self.hotels.summary,
+                "recommendations": [
+                    {
+                        "name": h.name,
+                        "area": h.area,
+                        "type": h.type,
+                        "nights": h.nights,
+                        "price_per_night": h.price_per_night,
+                        "total_estimate": h.total_estimate,
+                    }
+                    for h in self.hotels.recommendations[:3]
+                ],
+            }
+        if self.itinerary:
+            out["itinerary"] = {
+                "summary": self.itinerary.summary,
+                "days": [
+                    {
+                        "date": d.date,
+                        "theme": d.theme,
+                        "estimated_cost": d.estimated_cost,
+                        "morning": d.morning[:120],
+                        "afternoon": d.afternoon[:120],
+                        "evening": d.evening[:120],
+                    }
+                    for d in self.itinerary.days
+                ],
+            }
+        if self.budget:
+            out["budget"] = self.budget.model_dump()
+        return out
