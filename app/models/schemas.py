@@ -43,12 +43,34 @@ def json_fallback(item: dict) -> str:
     return json.dumps(item, ensure_ascii=False)
 
 
+def _unwrap_named_payload(
+    data: Any,
+    *keys: str,
+    keep_if_present: tuple[str, ...] = ("summary",),
+) -> Any:
+    """8B models often nest under itinerary / hotels / travel / etc."""
+    if not isinstance(data, dict):
+        return data
+    if any(k in data for k in keep_if_present):
+        return data
+    for key in keys:
+        nested = data.get(key)
+        if isinstance(nested, dict):
+            merged = dict(nested)
+            for k, v in data.items():
+                if k == key:
+                    continue
+                if k not in merged:
+                    merged[k] = v
+            return merged
+    return data
+
+
 def _unwrap_weather_payload(data: Any) -> Any:
     """8B models often nest under weather_forecast / weather / forecast."""
     if not isinstance(data, dict):
         return data
     if "summary" in data:
-        # still normalize aliases
         if "packing_tips" not in data:
             for alt in ("packing", "tips", "packingTips", "what_to_pack"):
                 if alt in data:
@@ -56,38 +78,26 @@ def _unwrap_weather_payload(data: Any) -> Any:
                     break
         return data
 
-    for key in ("weather_forecast", "weather", "forecast", "report", "data", "outlook"):
-        nested = data.get(key)
-        if isinstance(nested, dict) and (
-            "summary" in nested or "daily" in nested or "condition" in nested
-        ):
-            merged = dict(nested)
-            for k, v in data.items():
-                if k == key:
-                    continue
-                if k not in merged:
-                    merged[k] = v
-                elif k in ("alerts", "packing_tips", "tips", "packing") and not merged.get(k):
-                    merged[k] = v
-            if "packing_tips" not in merged:
-                for alt in ("packing", "tips", "packingTips", "what_to_pack"):
-                    if alt in merged:
-                        merged["packing_tips"] = merged[alt]
-                        break
-            if "summary" not in merged:
-                merged["summary"] = (
-                    merged.get("overview")
-                    or merged.get("description")
-                    or merged.get("condition")
-                    or "Seasonal outlook"
-                )
-            return merged
+    data = _unwrap_named_payload(
+        data, "weather_forecast", "weather", "forecast", "report", "data", "outlook"
+    )
+    if not isinstance(data, dict):
+        return data
 
-    # Last resort: invent summary from whatever text-like fields exist
-    if "overview" in data or "description" in data:
-        return {
+    if "packing_tips" not in data:
+        for alt in ("packing", "tips", "packingTips", "what_to_pack"):
+            if alt in data:
+                data = {**data, "packing_tips": data[alt]}
+                break
+    if "summary" not in data:
+        data = {
             **data,
-            "summary": data.get("overview") or data.get("description") or "Seasonal outlook",
+            "summary": (
+                data.get("overview")
+                or data.get("description")
+                or data.get("condition")
+                or "Seasonal outlook"
+            ),
         }
     return data
 
@@ -242,6 +252,11 @@ class TravelPlan(BaseModel):
     local_transport: list[str] = Field(default_factory=list)
     tips: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data: Any) -> Any:
+        return _unwrap_named_payload(data, "travel", "travel_plan", "transport")
+
     @field_validator("local_transport", "tips", mode="before")
     @classmethod
     def _str_lists(cls, v: Any) -> list[str]:
@@ -268,6 +283,11 @@ class HotelOption(BaseModel):
 class HotelsPlan(BaseModel):
     summary: str
     recommendations: list[HotelOption] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data: Any) -> Any:
+        return _unwrap_named_payload(data, "hotels", "lodging", "stays", "accommodation")
 
 
 class ItineraryDay(BaseModel):
@@ -296,6 +316,11 @@ class ItineraryDay(BaseModel):
 class ItineraryPlan(BaseModel):
     summary: str
     days: list[ItineraryDay] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data: Any) -> Any:
+        return _unwrap_named_payload(data, "itinerary", "plan", "schedule", "days_plan")
 
 
 class BudgetBreakdown(BaseModel):

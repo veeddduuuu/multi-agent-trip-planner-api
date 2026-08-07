@@ -10,11 +10,15 @@ Frontends and downstream agents need stable fields. Pydantic rejects malformed s
 
 ## Why doesn’t weather use a real API yet?
 
-Scaffolding first: you learn the agent loop without API keys/rate limits. Wiring Open-Meteo is the best “next” exercise (NEXT.md).
+It does now: `WeatherAgent` calls [Open-Meteo](https://open-meteo.com/) (geocode + forecast, no key). Dates beyond ~16 days fall back to seasonal norms.
+
+## Is safety based on live news?
+
+Yes when `NEWS_API_KEY` is set ([newsapi.org](https://newsapi.org/register)). The safety agent pulls India-focused risk headlines (floods, landslides, curfews, etc.) and scores `risk_level` / `safe_to_visit`. Without the key it still runs, but marks risk as unchecked/`unknown`.
 
 ## Are hotel/flight prices real?
 
-No — planning estimates. Treat them as illustrative. Live booking needs partner APIs.
+No — planning estimates. Treat them as illustrative. Live booking needs partner APIs (Amadeus, etc.).
 
 ## Where is memory stored?
 
