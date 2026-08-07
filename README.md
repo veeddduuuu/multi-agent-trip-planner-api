@@ -25,8 +25,10 @@ Estimates are model-generated planning aids, not live booking or weather APIs (s
 ## Features
 
 - `POST /api/v1/trips/plan` — full structured trip plan in one call
-- Six specialist agents + orchestrator (hand-rolled, no CrewAI/LangGraph)
-- Parallel weather ∥ travel, then sequential hotels → itinerary → budget → critic
+- Six specialist agents + safety + orchestrator (hand-rolled, no CrewAI/LangGraph)
+- Parallel weather ∥ travel ∥ safety, then sequential hotels → itinerary → budget → critic
+- Live Open-Meteo weather + optional NewsAPI India safety headlines
+- Strict hard budget: revise loop + deterministic cost scaling so `budget.total ≤ budget.amount`
 - Shared in-request blackboard (`TripMemory`)
 - Pydantic request/response validation
 - CORS configurable for any frontend
@@ -48,8 +50,9 @@ flowchart TB
     Orch <--> Mem
 
     subgraph parallel ["Phase 1 — parallel"]
-        W[WeatherAgent]
+        W[WeatherAgent + Open-Meteo]
         T[TravelAgent]
+        S[SafetyAgent + NewsAPI]
     end
 
     subgraph sequential ["Phase 2 — sequential"]
@@ -70,12 +73,14 @@ flowchart TB
 
 | Step | Agents | Mode | Depends on |
 |------|--------|------|------------|
-| 1 | Weather, Travel | `asyncio.gather` | Request only |
-| 2 | Hotels | Sequential | Weather, travel |
+| 1 | Weather, Travel, Safety | `asyncio.gather` | Request (+ Open-Meteo / NewsAPI tools) |
+| 2 | Hotels | Sequential | Weather, travel, safety |
 | 3 | Itinerary | Sequential | Hotels + above |
 | 4 | Budget | Sequential | Full draft |
-| 5 | Critic | Sequential | Everything |
-| 6 | Assemble | — | All slots filled |
+| 5 | Revise (if over) | Full then itinerary-only | Budget variance |
+| 6 | Hard-cap enforce | Deterministic scale | Always |
+| 7 | Critic | Sequential | Under-budget draft |
+| 8 | Assemble | — | All slots filled |
 
 ### Component layout
 
@@ -157,7 +162,8 @@ uvicorn app.main:app --reload --port 8000
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `GROQ_API_KEY` | _(empty)_ | Required for planning |
-| `GROQ_MODEL` | `llama-3.3-70b-versatile` | Groq model id |
+| `GROQ_MODEL` | `llama-3.1-8b-instant` | Groq model id |
+| `NEWS_API_KEY` | _(empty)_ | Optional; India safety headlines via NewsAPI |
 | `HOST` | `0.0.0.0` | Bind host |
 | `PORT` | `8000` | Bind port |
 | `CORS_ORIGIN` | `*` | `*` or comma-separated origins |
@@ -221,7 +227,23 @@ curl -s http://127.0.0.1:8000/api/v1/trips/plan \
   "start_date": "2026-09-10",
   "end_date": "2026-09-17",
   "summary": "...",
-  "weather": { "summary": "...", "daily": [], "alerts": [], "packing_tips": [] },
+  "weather": {
+    "summary": "...",
+    "daily": [],
+    "alerts": [],
+    "packing_tips": [],
+    "source": "open-meteo",
+    "resolved_place": "..."
+  },
+  "safety": {
+    "summary": "...",
+    "risk_level": "low",
+    "safe_to_visit": true,
+    "concerns": [],
+    "recommendations": [],
+    "headlines": [],
+    "sources_note": "..."
+  },
   "travel": { "summary": "...", "to_destination": [], "local_transport": [], "tips": [] },
   "hotels": { "summary": "...", "recommendations": [] },
   "itinerary": { "summary": "...", "days": [] },
@@ -258,12 +280,17 @@ app/
   agents/
     base.py               # Shared agent base
     orchestrator.py       # Pipeline + response assembly
-    weather.py
+    weather.py            # + Open-Meteo tool
+    safety.py             # + NewsAPI India headlines
     travel.py
     hotels.py
     itinerary.py
     budget.py
+    budget_math.py
     critic.py
+  tools/
+    weather_open_meteo.py
+    safety_india_news.py
 docs/                     # Design notes, roadmap, FAQ
 ```
 
@@ -271,10 +298,13 @@ docs/                     # Design notes, roadmap, FAQ
 
 ## Limitations
 
-- Weather, hotels, and flights are **LLM estimates**, not live APIs.
+- Weather uses **Open-Meteo** when dates are within ~16 days; farther dates use seasonal norms.
+- Safety uses **NewsAPI** when `NEWS_API_KEY` is set; without it, risk is marked unchecked.
+- Hotels and flights are still **LLM estimates**, not live booking APIs.
 - Memory is **per request** (process RAM); plans are not persisted.
-- Critic reviews once; it does not auto-revise the itinerary.
-- Latency is multi-agent (several sequential Groq calls after the first parallel pair).
+- Budget totals are enforced numerically; activity *descriptions* may still sound pricier than the scaled costs.
+- Critic reviews once after budget enforcement; it does not rewrite the itinerary.
+- Latency is multi-agent (several sequential Groq calls after the first parallel group).
 
 Roadmap and next steps: [docs/NEXT.md](docs/NEXT.md).
 

@@ -11,8 +11,9 @@ Frontend
 FastAPI route  ──►  Orchestrator
                        │
           ┌────────────┼────────────┐
-          ▼            ▼            │
-       Weather      Travel          │  (parallel)
+          ▼            ▼            ▼
+       Weather      Travel       Safety   (parallel)
+       (+Open-Meteo)            (+NewsAPI)
           └────────────┬────────────┘
                        ▼
                     Hotels
@@ -20,11 +21,18 @@ FastAPI route  ──►  Orchestrator
                    Itinerary
                        ▼
                     Budget
+                       │
+            (if over → revise; then hard-cap enforce)
                        ▼
                     Critic
                        ▼
               TripPlanResponse JSON
 ```
+
+Budget is a **hard constraint**: agent prompts get an envelope, over-cap drafts trigger revise passes, then `enforce_hard_cap` scales daily → lodging → travel costs so the deterministic rollup is always ≤ the user cap.
+
+Weather and safety agents call **tools** first (Open-Meteo / NewsAPI), then ask the LLM to interpret the live payload.
+
 
 ## Roles
 
