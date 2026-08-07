@@ -1,5 +1,5 @@
 """Re-export Groq helper."""
 
-from app.llm.groq_client import GroqClient, get_groq
+from app.llm.groq_client import GroqClient, GroqRateLimited, get_groq, reset_groq
 
-__all__ = ["GroqClient", "get_groq"]
+__all__ = ["GroqClient", "GroqRateLimited", "get_groq", "reset_groq"]
