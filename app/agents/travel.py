@@ -15,7 +15,8 @@ class TravelAgent(BaseAgent[TravelPlan]):
         "destination and move around locally. Costs are planning estimates "
         "in the user's currency — not live ticket prices. "
         "JSON keys: summary, to_destination[{mode,from,to,duration_hours,estimated_cost,notes}], "
-        "local_transport[], tips[]. Use 'from' and 'to' for place names."
+        "local_transport (array of plain strings), tips (array of plain strings). "
+        "Use 'from' and 'to' for place names. Do NOT nest objects inside local_transport or tips."
     )
 
     def build_user_prompt(self, memory: TripMemory) -> str:

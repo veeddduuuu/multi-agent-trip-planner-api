@@ -2,9 +2,45 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+def _coerce_str_list(value: Any) -> list[str]:
+    """LLMs often return objects instead of plain strings — normalize."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        return [str(value)]
+    out: list[str] = []
+    for item in value:
+        if isinstance(item, str):
+            out.append(item)
+        elif isinstance(item, dict):
+            for key in ("text", "tip", "note", "summary", "message", "description"):
+                if key in item and item[key]:
+                    out.append(str(item[key]))
+                    break
+            else:
+                # e.g. {"mode": "metro", "from": "...", "to": "..."}
+                mode = item.get("mode")
+                if mode and ("from" in item or "to" in item):
+                    out.append(
+                        f"{mode}: {item.get('from', '?')} → {item.get('to', '?')}"
+                        + (f" ({item['notes']})" if item.get("notes") else "")
+                    )
+                else:
+                    out.append(json_fallback(item))
+        else:
+            out.append(str(item))
+    return out
+
+
+def json_fallback(item: dict) -> str:
+    import json
+
+    return json.dumps(item, ensure_ascii=False)
 
 
 class BudgetInput(BaseModel):
@@ -44,6 +80,11 @@ class WeatherReport(BaseModel):
     alerts: list[str] = Field(default_factory=list)
     packing_tips: list[str] = Field(default_factory=list)
 
+    @field_validator("alerts", "packing_tips", mode="before")
+    @classmethod
+    def _str_lists(cls, v: Any) -> list[str]:
+        return _coerce_str_list(v)
+
 
 class TravelLeg(BaseModel):
     mode: str
@@ -62,6 +103,11 @@ class TravelPlan(BaseModel):
     local_transport: list[str] = Field(default_factory=list)
     tips: list[str] = Field(default_factory=list)
 
+    @field_validator("local_transport", "tips", mode="before")
+    @classmethod
+    def _str_lists(cls, v: Any) -> list[str]:
+        return _coerce_str_list(v)
+
 
 class HotelOption(BaseModel):
     name: str
@@ -73,6 +119,11 @@ class HotelOption(BaseModel):
     why: str
     pros: list[str] = Field(default_factory=list)
     cons: list[str] = Field(default_factory=list)
+
+    @field_validator("pros", "cons", mode="before")
+    @classmethod
+    def _str_lists(cls, v: Any) -> list[str]:
+        return _coerce_str_list(v)
 
 
 class HotelsPlan(BaseModel):
@@ -89,6 +140,18 @@ class ItineraryDay(BaseModel):
     meals: list[str] = Field(default_factory=list)
     estimated_cost: float = 0
     weather_note: str = ""
+
+    @field_validator("meals", mode="before")
+    @classmethod
+    def _str_lists(cls, v: Any) -> list[str]:
+        return _coerce_str_list(v)
+
+    @field_validator("morning", "afternoon", "evening", "theme", "weather_note", mode="before")
+    @classmethod
+    def _as_str(cls, v: Any) -> str:
+        if isinstance(v, dict):
+            return _coerce_str_list([v])[0]
+        return "" if v is None else str(v)
 
 
 class ItineraryPlan(BaseModel):
@@ -108,6 +171,11 @@ class BudgetBreakdown(BaseModel):
     variance: float = 0
     suggestions: list[str] = Field(default_factory=list)
 
+    @field_validator("suggestions", mode="before")
+    @classmethod
+    def _str_lists(cls, v: Any) -> list[str]:
+        return _coerce_str_list(v)
+
 
 class CritiqueIssue(BaseModel):
     severity: Literal["low", "medium", "high"]
@@ -121,6 +189,11 @@ class Critique(BaseModel):
     strengths: list[str] = Field(default_factory=list)
     issues: list[CritiqueIssue] = Field(default_factory=list)
     revised_priorities: list[str] = Field(default_factory=list)
+
+    @field_validator("strengths", "revised_priorities", mode="before")
+    @classmethod
+    def _str_lists(cls, v: Any) -> list[str]:
+        return _coerce_str_list(v)
 
 
 class TripMeta(BaseModel):
